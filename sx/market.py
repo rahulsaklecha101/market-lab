@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-try:  # NSE's Akamai bot protection rejects urllib's TLS fingerprint with 403; this speaks like Chrome
+try:  # NSE answers urllib with 403 and Yahoo with 429: both want a real browser's TLS fingerprint
     from curl_cffi import requests as _browser
 except Exception:  # optional: fall back to plain urllib if it is not installed
     _browser = None
@@ -20,24 +20,24 @@ UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit
 DATA = Path(__file__).resolve().parent.parent / "data"
 DATA.mkdir(exist_ok=True)
 HOLI = DATA / "holidays.json"
-_BROWSER, _BROWSER_LOCK = None, threading.Lock()
+_TLS = threading.local()
 
 
-def _nse(url, timeout):
-    """A browser-fingerprinted GET for nseindia.com, which refuses plain urllib requests."""
-    global _BROWSER
-    with _BROWSER_LOCK:
-        if _BROWSER is None:
-            _BROWSER = _browser.Session(impersonate="chrome")
-        r = _BROWSER.get(url, timeout=timeout, headers={"Referer": "https://www.nseindia.com/"})
-        r.raise_for_status()
-        return r.content
+def _chrome(url, timeout):
+    """GET through a per-thread session that looks like Chrome (NSE and Yahoo reject urllib)."""
+    s = getattr(_TLS, "session", None)
+    if s is None:
+        s = _TLS.session = _browser.Session(impersonate="chrome")
+    headers = {"Referer": "https://www.nseindia.com/"} if "nseindia.com" in url else None
+    r = s.get(url, timeout=timeout, headers=headers)
+    r.raise_for_status()
+    return r.content
 
 
 def get(url, timeout=20):
-    if _browser is not None and "nseindia.com" in url:
+    if _browser is not None:
         try:
-            return _nse(url, timeout)
+            return _chrome(url, timeout)
         except Exception:
             pass  # let plain urllib have a go; it may still work on some networks
     req = urllib.request.Request(url, headers=UA)
